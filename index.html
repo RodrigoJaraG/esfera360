@@ -137,11 +137,12 @@ async function place(F,tl,tick){
     F[i].b=F[i].s=ortho(b);if(Math.abs(pitch)<80)last[ring]=F[i].b;await tick(i);}
 }
 const inv=m=>({r:[m.r[0],m.u[0],m.f[0]],u:[m.r[1],m.u[1],m.f[1]],f:[m.r[2],m.u[2],m.f[2]]});
+let SW=.0015;
 function solve(F,E){ // promedio robusto de rotaciones, anclado débilmente al sensor
   const A=F.map(()=>[]);E.forEach(e=>{const q=cl(1-e.c*1.6,0,1);e.k=e.w*q*q*q;if(e.k>.001){A[e.i].push([e.j,e.m,e]);A[e.j].push([e.i,inv(e.m),e]);}});
   for(let o=0;o<10;o++){
     for(let it=0;it<80;it++)for(let i=0;i<F.length;i++){const S={r:[0,0,0],u:[0,0,0],f:[0,0,0]},add=(b,w)=>{for(const k in S)for(let n=0;n<3;n++)S[k][n]+=b[k][n]*w;};
-      add(F[i].s,i?(F[i].plan?.0006:.0015):.02);for(const[j,m,e]of A[i])add(apply(m,F[j].b),e.k*(e.g===undefined?1:e.g));F[i].b=ortho(S);}
+      add(F[i].s,i?(F[i].plan?.0006:SW):.02);for(const[j,m,e]of A[i])add(apply(m,F[j].b),e.k*(e.g===undefined?1:e.g));F[i].b=ortho(S);}
     const lim=Math.max(.25,2-o*.3)*D;E.forEach(e=>{const d=diff(local(F[e.i].b,F[e.j].b),e.m);e.g=1/(1+(d/lim)**2)**2;e.res=d;});}
 }
 function ortho(b){const n=v=>{const l=Math.hypot(...v);return v.map(x=>x/l);};const f=n(b.f);
@@ -230,8 +231,9 @@ async function stitch(frames,opt){
   if(noSensor)await place(F,Math.tan(fov*D/2),async i=>{prog(.01+.2*i/F.length,'Ubicando foto '+(i+1)+' de '+F.length);await tick();});
   const N=neighbours(F);
   prog(.02,'Calibrando la cámara');await tick();
-  if(F.length>1){
-    const all=[];const c0=fov,lo=c0*.8,hi=c0*1.15;for(let v=lo;v<=hi;v+=1.5)all.push(v);
+  SW=opt.sw||.0015;
+  if(F.length>1&&!opt.noAlign){
+    const all=[];const c0=fov,lo=c0*(opt.fr?opt.fr[0]:.85),hi=c0*(opt.fr?opt.fr[1]:1.3);for(let v=lo;v<=hi;v+=1.5)all.push(v);
     if(!noSensor)fov=bestFov(F,N,0,all,fov,c0);
     const E=edges(F,N),T=()=>Math.tan(fov*D/2);
     prog(.06,'Alineando las tomas');
@@ -251,7 +253,7 @@ async function stitch(frames,opt){
     F.forEach(f=>f.b=ortho(f.b));
   }
   const tl=Math.tan(fov*D/2);
-  if(F.length>1){prog(.36,'Corrigiendo objetos cercanos');await tick();await local_(F,N,tl,tick);}
+  if(F.length>1&&!opt.noLocal){prog(.36,'Corrigiendo objetos cercanos');await tick();await local_(F,N,tl,tick);}
   const gn=gains(F,N,tl);F.forEach(f=>f.low=lowBand(f));const LW=wideLow(F,tl,gn,512);
   const sL=new Float32Array(W),cL=new Float32Array(W);for(let x=0;x<W;x++){const a=((x+.5)/W-.5)*2*Math.PI;sL[x]=Math.sin(a);cL[x]=Math.cos(a);}
   const best=new Uint8Array(W*H),acc=new Uint16Array(W*H*4),sp=F.map(f=>span(f.b,tl,f.asp,W,H));
@@ -406,7 +408,7 @@ const onOri=e=>{if(e.alpha==null)return;const b=E.basisFromOrientation(e.alpha,e
 function stopCam(){cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;removeEventListener('deviceorientation',onOri);started=false;}
 async function openCam(){shots=[];targets=[];started=false;cur=last=null;$('cam').hidden=false;$('hint').textContent='Abriendo la cámara…';$('fin').textContent='Empezar';$('fin').disabled=true;$('un').hidden=true;
   try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission();addEventListener('deviceorientation',onOri);
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960},aspectRatio:{ideal:4/3}}});$('vid').srcObject=stream;await $('vid').play();}
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440},aspectRatio:{ideal:4/3}}});$('vid').srcObject=stream;await $('vid').play();}
   catch(e){$('hint').textContent='No se pudo abrir la cámara. Revisa el permiso en Ajustes.';return;}
   await wait(900);if(!cur){$('hint').textContent='Este teléfono no entrega datos de giroscopio. Usa la carga de fotos.';return;}
   $('hint').textContent='Teléfono vertical, al horizonte. Al girar, deja el lente fijo en un punto y camina alrededor. Toca Empezar.';$('fin').disabled=false;loop();}
@@ -431,7 +433,7 @@ $('live').onclick=openCam;$('cx').onclick=()=>{stopCam();$('cam').hidden=true;};
 $('un').onclick=()=>{const s=shots.pop();if(s)s.tg.ok=false;$('un').hidden=!shots.length;$('fin').disabled=shots.length<3;};
 $('fin').onclick=()=>{if(!started)return begin();const s=shots;stopCam();make(s,{fov:LF});};
 document.addEventListener('visibilitychange',async()=>{if(document.hidden||$('cam').hidden||!stream)return;
-  if(stream.getVideoTracks().every(t=>t.readyState==='ended')){try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960},aspectRatio:{ideal:4/3}}});$('vid').srcObject=stream;await $('vid').play();}
+  if(stream.getVideoTracks().every(t=>t.readyState==='ended')){try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440},aspectRatio:{ideal:4/3}}});$('vid').srcObject=stream;await $('vid').play();}
     catch(e){$('hint').textContent='No se pudo reabrir la cámara. Toca Unir para usar las '+shots.length+' tomas.';}}});
 window.atras=()=>{if(!$('busy').hidden)return true;if(!$('view').hidden){$('nw').click();return true;}if(!$('cam').hidden){$('cx').click();return true;}return false;};
 if(N||(self===top&&isSecureContext&&navigator.mediaDevices&&'ontouchstart'in window)){$('live').hidden=false;$('lead').textContent='Gira siguiendo los puntos: la app dispara sola y une todo en una imagen 360.';}
